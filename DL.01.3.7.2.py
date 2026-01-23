@@ -180,22 +180,101 @@ with st.spinner("Running Backtest Simulation..."):
         signals.append(sig)
     signals.append(0)
 
-    # Plot using Matplotlib but render in Streamlit
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 8), sharex=True)
-    ax1.plot(dates, portfolio, label='Active AI (SSO)', color='royalblue', linewidth=2)
-    ax1.plot(dates, buy_hold, label='Passive SPY', color='black', linestyle='--', alpha=0.6)
-    ax1.set_title("Strategy Performance")
-    ax1.legend()
-    ax1.grid(True, alpha=0.3)
+    # ... (Previous code where you defined X_train, y_train, X_test) ...
 
+    # 1. DEFINE THE MISSING VARIABLE
+    y_test = test['Target']  # <--- THIS WAS MISSING
+
+    # 2. TRAIN
+    log("🌲 Training AI Model...")
+
+    # NEW CONFIGURATION:
+    # subsample=0.8      -> Forces the AI to ignore 20% of data randomly (prevents memorization)
+    # min_samples_leaf=25 -> Prohibits rules that apply to fewer than 25 days (stops niche rules)
+    # max_depth=3        -> Keeps the logic simple
+    model = GradientBoostingClassifier(
+        n_estimators=100,
+        max_depth=3,
+        learning_rate=0.025,
+        subsample=0.8,  # <--- NEW HANDCUFF
+        min_samples_leaf=50,  # <--- NEW HANDCUFF
+        random_state=42
+    )
+
+    model.fit(X_train, y_train)
+
+    # 3. DIAGNOSTICS (Now this will work)
+    train_score = model.score(X_train, y_train)
+    test_score = model.score(X_test, y_test)
+
+    st.sidebar.markdown("### 🩺 Model Health")
+    st.sidebar.metric("Training Accuracy", f"{train_score * 100:.1f}%")
+    st.sidebar.metric("Testing Accuracy", f"{test_score * 100:.1f}%")
+
+    gap = train_score - test_score
+    if gap > 0.15:
+        st.sidebar.error("⚠️ Overfitting Detected! (Gap > 15%)")
+    elif gap > 0.05:
+        st.sidebar.warning("⚠️ Slight Overfitting")
+    else:
+        st.sidebar.success("✅ Model is Healthy")
+    # --- IMPROVED HIGH-CONTRAST PLOTTING ---
+    # Use a style that pops
+    plt.style.use('seaborn-v0_8-darkgrid')
+
+    # Create the figure with more vertical space between plots
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 12), sharex=True, gridspec_kw={'height_ratios': [3, 1]})
+
+    # --- Plot 1: The Money (Strategy Performance) ---
+    # We plot the AI Strategy in thick Blue and Benchmark in thin Black
+    ax1.plot(dates, portfolio, label='Active AI (SSO 2x)', color='royalblue', linewidth=3)
+    ax1.plot(dates, buy_hold, label='Passive SPY (1x)', color='black', linestyle='--', linewidth=1.5, alpha=0.7)
+
+    # Add a "Current Price" marker at the end
+    ax1.scatter(dates[-1], portfolio[-1], color='blue', s=100, zorder=5)
+    ax1.text(dates[-1], portfolio[-1] * 1.05, f"${int(portfolio[-1]):,}", fontsize=12, fontweight='bold', color='blue')
+
+    # Title & Labels (Big Fonts)
+    ax1.set_title("Strategy Performance: Growth of $10,000", fontsize=16, fontweight='bold', pad=15)
+    ax1.set_ylabel("Account Value ($)", fontsize=14, fontweight='bold')
+
+    # Format Y-axis with commas ($30,000)
+    ax1.get_yaxis().set_major_formatter(plt.FuncFormatter(lambda x, p: format(int(x), ',')))
+
+    # Legend
+    ax1.legend(loc='upper left', fontsize=12, frameon=True, facecolor='white', framealpha=1, shadow=True)
+    ax1.grid(True, which='major', linestyle='-', linewidth=0.8, alpha=0.5)
+
+    # --- Plot 2: The Logic (Asset Allocation) ---
     is_sso = np.array(signals) == 2
-    ax2.fill_between(dates, 1, 0, where=is_sso, color='green', alpha=0.3, label='Held SSO')
-    ax2.fill_between(dates, 1, 0, where=~is_sso, color='gray', alpha=0.3, label='Held Cash')
-    ax2.set_title("Asset Allocation")
-    ax2.legend()
 
+    # GREEN ZONE = Leverage (Safe)
+    ax2.fill_between(dates, 1, 0, where=is_sso, color='limegreen', alpha=0.6, label='Bull Market (2x Leverage)')
+
+    # RED ZONE = Cash (Danger) -> Changed from Gray to Red for visibility
+    ax2.fill_between(dates, 1, 0, where=~is_sso, color='lightcoral', alpha=0.8, label='Bear Market (Cash Safety)')
+
+    # Title & Labels
+    ax2.set_title("AI Regime Detection (Green = Go, Red = Stop)", fontsize=16, fontweight='bold', pad=15)
+    ax2.set_ylabel("Position", fontsize=14, fontweight='bold')
+
+    # Custom Y-ticks to show text instead of numbers
+    ax2.set_yticks([0.25, 0.75])
+    ax2.set_yticklabels(['CASH (0x)', 'SSO (2x)'], fontsize=12, fontweight='bold')
+
+    # Make the text colors match the zones
+    ax2.get_yticklabels()[0].set_color('red')
+    ax2.get_yticklabels()[1].set_color('green')
+
+    # Date formatting
+    plt.xticks(rotation=45, fontsize=12)
+    ax2.set_xlabel("Date", fontsize=14, fontweight='bold')
+
+    # Final Layout
+    plt.tight_layout()
+
+    # Render in Streamlit
     st.pyplot(fig)
-
 # ... (Previous code for charts and signals) ...
 
 st.divider()
