@@ -4,3 +4,11 @@ __pycache__/
 *.png
 reasoning_chart.png
 rslt
+
+# downloaded prices (not redistributed) and quick runs
+data_cache/
+results_quick/
+.pytest_cache/
+
+# the two charts of the committed evaluation
+!results/*.png

@@ -1,0 +1,12 @@
+# The exact versions behind results/ and the tests (Python 3.13).
+# requirements.txt lists the same packages without versions, apart from pytest,
+# which only the tests need.
+streamlit==1.53.1
+yfinance==1.1.0
+pandas==2.2.3
+numpy==2.3.5
+scikit-learn==1.8.0
+matplotlib==3.10.8
+seaborn==0.13.2
+python-dotenv==1.1.0
+pytest==8.3.5

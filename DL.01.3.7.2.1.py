@@ -8,12 +8,14 @@ import yfinance as yf
 import pandas as pd
 import numpy as np
 from sklearn.ensemble import GradientBoostingClassifier
-from sklearn.metrics import classification_report, accuracy_score
+from sklearn.metrics import classification_report, accuracy_score, balanced_accuracy_score
 from sklearn.model_selection import TimeSeriesSplit
 from datetime import datetime
 import time
 from sklearn.utils.class_weight import compute_sample_weight
 from dateutil.relativedelta import relativedelta
+
+import regime  # shared helpers; the backtest's rules are written out below, unchanged since March 2026
 
 # --- CONFIGURATION ---
 st.set_page_config(page_title="AI Crypto Regime Detector", layout="wide")
@@ -40,6 +42,8 @@ def load_data_safe():
                 df = df[df.index >= TRAIN_START].copy()
                 if df.empty: raise ValueError(f"Empty data for {ticker}")
                 if df.index.tz is not None: df.index = df.index.tz_localize(None)
+                # Today's bar is still moving. The rules were tested on finished days, so leave it out.
+                df = regime.completed_days(df)
                 data_store[name] = df
                 success = True
             except Exception as e:
@@ -76,6 +80,8 @@ data['Mom_20'] = data['BTC'].pct_change(20)
 data = data.dropna()
 
 # --- 3. TARGET DEFINITION ---
+# The last ten rows have no outcome yet and come out as 0 here. They are never
+# trained on (training stops six months back) and are left out of the report below.
 future_returns = data['BTC'].shift(-10) / data['BTC'] - 1
 data['Target'] = (future_returns > 0.0).astype(int)
 
@@ -128,14 +134,23 @@ elif latest_prob < 0.46:
     signal = "SELL / CASH"
     color_code = "red"
     exposure = "0% (Cash Yield)"
-elif not is_bull_regime and latest_prob > 0.51:
+elif not is_bull_regime:
+    # Below the 200-day average the backtest always holds cash, whatever the model
+    # says. (Until December 2026 this branch needed prob > 0.51, so a probability
+    # between the thresholds was shown as "hold" while the backtest was in cash.)
     signal = "BLOCKED (Bear Regime)"
     color_code = "orange"
     exposure = "0% (Safety First)"
 
 # --- OUTPUT: THE WEB APP ---
 st.title("🤖 AI Crypto Regime Detector")
-st.markdown("### Institutional-Grade Crypto Safety System")
+st.markdown("### A long/flat Bitcoin timing signal: a research project, not advice")
+st.info("**Checked in December 2026.** The backtest on this page reproduces. Nearby settings give a "
+        "wide range of results, and this one is near the top of it: a typical rerun earns about what "
+        "the 200-day filter alone earns, while holding BTC half as often. On these days the model's "
+        "ten-day forecasts scored like a coin. "
+        "The backtest's rules have not been changed since 19 March 2026. "
+        "[What was found](https://github.com/Guannings/ai-regime-trader#readme)")
 
 col1, col2, col3 = st.columns(3)
 col1.metric("Latest Date", latest_date)
@@ -152,16 +167,16 @@ elif color_code == "red":
     st.write("⚠️ The AI detects **High Risk**. Move to Cash immediately.")
 elif color_code == "orange":
     st.warning(f"### SIGNAL: {signal}")
-    st.write("⚠️ AI wants to buy, but **Long-Term Trend is Down** (BTC < 200 SMA). Trade blocked for safety.")
+    st.write("⚠️ **Long-Term Trend is Down** (BTC < 200 SMA). The rules hold cash here, whatever the AI says.")
 else:
     st.info(f"### SIGNAL: {signal}")
-    st.write("Confidence is low (45-55%). Holding current position to save fees.")
+    st.write("Confidence is between the two thresholds (46-51%). Holding current position to save fees.")
 
 st.divider()
 
 # --- BACKTEST CHART (FIX #1 & #2 APPLIED) ---
 st.subheader("📊 Performance Verification (BTC)")
-st.caption("Includes: 0.1% Transaction Costs | Hysteresis Filter (46-51%) | 200-SMA Regime Filter | Class-Balanced Training | 60-Day Retrain")
+st.caption("Includes: 0.1% Transaction Costs | Hysteresis Filter (46-51%) | 200-SMA Regime Filter | Class-Balanced Training | 60-Day Retrain | Cash assumed to earn 4% a year")
 
 with st.spinner("Running Realistic Simulation (with periodic retraining)..."):
     ret_btc = test['BTC'].pct_change().fillna(0).values
@@ -263,6 +278,8 @@ st.sidebar.metric("Training Accuracy", f"{train_score * 100:.1f}%")
 
 tscv = TimeSeriesSplit(n_splits=5)
 cv_scores = []
+always_up_scores = []  # what always answering "up" would have scored on the same days
+balanced_scores = []  # the walk-forward score with up days and down days weighted equally
 for tr_index, val_index in tscv.split(X_train):
     X_tr, X_val = X_train.iloc[tr_index], X_train.iloc[val_index]
     y_tr, y_val = y_train.iloc[tr_index], y_train.iloc[val_index]
@@ -270,17 +287,24 @@ for tr_index, val_index in tscv.split(X_train):
     val_sw = compute_sample_weight('balanced', y_tr)
     val_model.fit(X_tr, y_tr, sample_weight=val_sw)
     cv_scores.append(val_model.score(X_val, y_val))
+    always_up_scores.append(y_val.mean())
+    balanced_scores.append(balanced_accuracy_score(y_val, val_model.predict(X_val)))
 
 avg_cv_score = np.mean(cv_scores)
+always_up_score = np.mean(always_up_scores)
+balanced_score = np.mean(balanced_scores)
 st.sidebar.metric("Walk-Forward Score", f"{avg_cv_score * 100:.1f}%")
+st.sidebar.metric('Always answering "up"', f"{always_up_score * 100:.1f}%")
+st.sidebar.metric("Balanced Walk-Forward Score", f"{balanced_score * 100:.1f}%")
 
-gap = train_score - avg_cv_score
-if gap > 0.15:
-    st.sidebar.error("⚠️ Overfitting!")
-elif gap > 0.10:
-    st.sidebar.warning("⚠️ High Variance")
-else:
-    st.sidebar.success("✅ Model is Robust")
+# Until December 2026 this panel printed "Model is Robust" whenever the training and
+# walk-forward scores were within ten points of each other. That only compares the two
+# with each other. No verdict is printed now: the numbers are shown with their yardsticks.
+st.sidebar.caption(
+    "Balanced: up days and down days count equally, so guessing scores 50%. The model is trained "
+    "that way, which makes this the fair yardstick for it. Until December 2026 this panel printed "
+    "\"Model is Robust\" whenever the first two scores were within ten points of each other, which "
+    "says nothing about whether the model can forecast.")
 
 # --- FEATURE IMPORTANCE ---
 st.subheader("🧐 Why did the AI make this decision?")
@@ -305,32 +329,14 @@ st.caption("This report now grades the **Full Strategy** (AI + Regime Filter), n
 # 1. Reuse probabilities from backtest (expanding window retrained)
 # probs already computed during backtest loop above
 
-# 2. Get Regime Data (Aligned with Test Set)
-test_btc = test['BTC']
-test_sma = test['SMA_200']
+# 2. The positions the backtest above actually held: signals[k] was decided on
+#    day k's close. (Until December 2026 this report used a different rule from
+#    the backtest: a single 0.50 threshold instead of 0.51 / 0.46.)
+#    The last ten days have no ten-day outcome yet and are left out.
+strategy_preds = signals[:-10]
 
-# 3. Generate "Strategy Predictions"
-# (Simulating exactly what the bot did in the chart)
-strategy_preds = []
-
-for i in range(len(probs)):
-    # Check Regime: Is BTC > SMA?
-    is_bull_regime = test_btc.iloc[i] > test_sma.iloc[i]
-
-    # Check AI Confidence
-    prob = probs[i]
-
-    # THE RULES:
-    # If we are in a Bear Regime (BTC < SMA), we FORCE SELL (0).
-    # If AI is scared (Prob < 0.50), we SELL (0).
-    # Otherwise, we BUY (1).
-    if not is_bull_regime or prob < 0.50:
-        strategy_preds.append(0)
-    else:
-        strategy_preds.append(1)
-
-# 4. Generate Report based on these "Smart" predictions
-report = classification_report(y_test, strategy_preds, output_dict=True)
+# 3. Generate Report based on these "Smart" predictions
+report = classification_report(y_test.iloc[:-10], strategy_preds, output_dict=True)
 df_report = pd.DataFrame(report).transpose()
 st.dataframe(df_report.style.format("{:.2f}"))
 
@@ -388,4 +394,5 @@ with st.expander("⚖️ LEGAL DISCLAIMER & RISK DISCLOSURE (IMPORTANT)", expand
     ### 5. Limitation of Liability
     By using this application, you explicitly agree that the developer and contributors shall **not be held liable** for any direct, indirect, incidental, or consequential damages resulting from the use or inability to use this software. You assume full responsibility for your trading activities.
     """)
-    st.caption("Last Updated: March 2026 | Version: 3.0.0 (BTC)")
+    st.caption("Backtest rules last changed: March 2026 | Version: 3.0.0 (BTC) | "
+               "Live signal and display corrected: December 2026")

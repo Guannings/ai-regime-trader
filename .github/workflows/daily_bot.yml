@@ -1,25 +1,33 @@
 name: Daily AI Trading Bot
 
+# Sends the day's signal by email. It needs two repository secrets, EMAIL_USER
+# and EMAIL_PASS (Settings > Secrets and variables > Actions). Without them the
+# run fails, on purpose: until December 2026 it passed without sending anything.
+
 on:
   schedule:
     # Runs at 13:00 UTC every day (which is 9:00 PM Taiwan Time)
     - cron: '0 13 * * *'
   workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout code
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
 
       - name: Setup Python
-        uses: actions/setup-python@v2
+        uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.13'
 
       - name: Install libraries
-        run: |
-          pip install pandas numpy yfinance scikit-learn streamlit matplotlib seaborn
+        run: pip install -r requirements-lock.txt
 
       - name: Run AI and Send Email
         env:
